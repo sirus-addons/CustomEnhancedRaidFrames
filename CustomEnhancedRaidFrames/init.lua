@@ -48,6 +48,11 @@ function ADDON:OnInitialize()
 	self:SecureHook("CompactUnitFrame_UpdateAuras", function(...)
 		ADDON.CompactUnitFrame_UpdateAuras(...)
 	end)
+	hooksecurefunc("CompactUnitFrame_UpdateRoleIcon", self.RestoreNameAnchor)
+	hooksecurefunc("CompactUnitFrame_UpdateRoleGroupIcon", self.RestoreNameAnchor)
+	hooksecurefunc("CompactUnitFrame_UpdateRaidTargetIcon", self.RestoreNameAnchor)
+	hooksecurefunc("CompactUnitFrame_HideAllDispelDebuffs", self.RestoreNameAnchor)
+	hooksecurefunc("CompactUnitFrame_UpdateStatusText", self.RestoreNameAnchor)
 
 	self:RefreshProfileSettings()
 

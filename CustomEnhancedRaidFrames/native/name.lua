@@ -33,6 +33,31 @@ function ADDON.CompactUnitFrame_UpdateName(frame, groupType)
 	ADDON.Name_Update(frame, groupType)
 end
 
+local function SetNameAnchor(frame, groupType, db)
+	local xOffset, yOffset = ADDON:Offsets("TOPLEFT", frame, groupType)
+	xOffset = xOffset + db.xOffset
+	yOffset = yOffset + db.yOffset
+
+	frame.name:ClearAllPoints()
+	frame.name:SetPoint("TOPLEFT", frame, "TOPLEFT", xOffset, yOffset)
+	frame.name:SetPoint("TOPRIGHT", frame, "TOPRIGHT", xOffset, yOffset)
+end
+
+function ADDON.RestoreNameAnchor(frame)
+	if not (frame.nameRowIconSize or frame.buffsOnTop) or not frame.name then return end
+	local groupType = ADDON.GetGroupType()
+	local db = ADDON.db.profile[groupType].nameAndIcons.name
+	if not db.enabled or not db.freeAnchor or not ADDON.IsFrameOk(frame) then return end
+
+	local anchor = frame.nameRowIconSize and frame.raidTargetIcon or frame.healthBar
+	if not anchor or frame.name:GetNumPoints() ~= 2 then return end
+	local _, first = frame.name:GetPoint(1)
+	local _, second = frame.name:GetPoint(2)
+	if (first == anchor or second == anchor) and not ADDON.DeferLayout() then
+		SetNameAnchor(frame, groupType, db)
+	end
+end
+
 function ADDON.Name_Setup(frame, groupType)
 	if not frame.name then return end
 
@@ -42,13 +67,7 @@ function ADDON.Name_Setup(frame, groupType)
 	end
 
 	if db.freeAnchor then
-		local xOffset, yOffset = ADDON:Offsets("TOPLEFT", frame, groupType)
-		xOffset = xOffset + db.xOffset
-		yOffset = yOffset + db.yOffset
-
-		frame.name:ClearAllPoints()
-		frame.name:SetPoint("TOPLEFT", frame, "TOPLEFT", xOffset, yOffset)
-		frame.name:SetPoint("TOPRIGHT", frame, "TOPRIGHT", xOffset, yOffset)
+		SetNameAnchor(frame, groupType, db)
 	end
 
 	local flags = db.flag ~= "None" and db.flag or ""
