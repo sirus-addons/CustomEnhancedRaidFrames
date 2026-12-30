@@ -1,5 +1,5 @@
 ## Interface: 50400
-## X-SIRUS-VERSION: 1
+## X-SIRUS-VERSION: 2
 ## Author: Sirus
 ## Title: Custom Enhanced Raid Frames
 ## Notes: Extended Standart Raid\Party Frames
