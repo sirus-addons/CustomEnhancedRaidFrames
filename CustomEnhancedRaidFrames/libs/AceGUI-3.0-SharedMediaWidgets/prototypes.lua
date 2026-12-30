@@ -1,5 +1,5 @@
 -- Widget created by Yssaril
-local DataVersion = 9003
+local DataVersion = 10003
 local AGSMW = LibStub:NewLibrary("AceGUISharedMediaWidgets-1.0", DataVersion)
 
 if not AGSMW then
@@ -24,6 +24,12 @@ do
 		frame.label:SetTextColor(.5,.5,.5)
 		frame.text:SetTextColor(.5,.5,.5)
 		frame.dropButton:Disable()
+		frame.textButton:Disable()
+		local widget = frame.obj
+		if widget and widget.dropdown then
+			if AceGUI.FocusedWidget == widget then AceGUI:ClearFocus() else widget:ClearFocus() end
+		end
+		if widget and widget.soundbutton then widget.soundbutton:Disable() end
 		if frame.displayButtonFont then
 			frame.displayButtonFont:SetTextColor(.5,.5,.5)
 			frame.displayButton:Disable()
@@ -34,6 +40,8 @@ do
 		frame.label:SetTextColor(1,.82,0)
 		frame.text:SetTextColor(1,1,1)
 		frame.dropButton:Enable()
+		frame.textButton:Enable()
+		if frame.obj and frame.obj.soundbutton then frame.obj.soundbutton:Enable() end
 		if frame.displayButtonFont then
 			frame.displayButtonFont:SetTextColor(1,1,1)
 			frame.displayButton:Enable()
@@ -103,6 +111,14 @@ do
 			dropButton:SetDisabledTexture([[Interface\ChatFrame\UI-ChatIcon-ScrollDown-Disabled]])
 			dropButton:SetHighlightTexture([[Interface\Buttons\UI-Common-MouseHilight]], "ADD")
 		frame.dropButton = dropButton
+
+		local textButton = CreateFrame("Button", nil, frame)
+		textButton:SetPoint("TOPLEFT", text, "TOPLEFT")
+		textButton:SetPoint("BOTTOMRIGHT", dropButton, "BOTTOMLEFT")
+		textButton:SetScript("OnClick", function(_, button)
+			if dropButton:IsEnabled() then dropButton:Click(button) end
+		end)
+		frame.textButton = textButton
 
 		frame.Disable = disable
 		frame.Enable = enable

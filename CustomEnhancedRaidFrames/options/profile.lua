@@ -32,6 +32,7 @@ function ADDON:CreateProfileOptions()
 				confirm = true,
 				confirmText = L["Are You sure?"],
 				name = L["Import Profile"],
+				disabled = function() return InCombatLockdown() end,
 				desc = "",
 				set = function(info, val)
 					if self:ImportCurrentProfile(val) then

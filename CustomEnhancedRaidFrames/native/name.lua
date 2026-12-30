@@ -14,7 +14,7 @@ local UnitExists = UnitExists
 function ADDON.CompactUnitFrame_UpdateName(frame, groupType)
 	local db = ADDON.db.profile[groupType].nameAndIcons
 
-	if (not db.name.enabled or not db.name.freeAnchor) and not ADDON.IsMiniFrame(frame) then
+	if frame.name and (not db.name.enabled or not db.name.freeAnchor) and not ADDON.IsMiniFrame(frame) and not ADDON.DeferLayout() then
 		frame.name:ClearAllPoints()
 
 		if not db.roleGroupIcon.enabled then
@@ -103,14 +103,15 @@ end
 local NATIVE_UNIT_FRAME_HEIGHT = 36;
 local NATIVE_UNIT_FRAME_WIDTH = 72;
 function ADDON.Name_Revert()
+	if ADDON.DeferLayout() then return end
 	local width, height = ADDON.GetUnitFrameSize(ADDON.GetGroupType())
 	local componentScale = min(height / NATIVE_UNIT_FRAME_HEIGHT, width / NATIVE_UNIT_FRAME_WIDTH)
 
 	for frame in ADDON.IterateCompactFrames() do
-		if UnitExists(frame.unit) then
+		if frame.name and frame.unit and UnitExists(frame.unit) then
 			local NAME_LINE_HEIGHT = min(10 * max(1.15, componentScale), 14)
 
-			local font, _, fontFlagsN = frame.name:GetFontObject():GetFont()
+			local font, _, fontFlagsN = (frame.name:GetFontObject() or GameFontHighlightSmall):GetFont()
 			frame.name:SetFont(font, NAME_LINE_HEIGHT, fontFlagsN)
 			frame.name:SetHeight(NAME_LINE_HEIGHT)
 

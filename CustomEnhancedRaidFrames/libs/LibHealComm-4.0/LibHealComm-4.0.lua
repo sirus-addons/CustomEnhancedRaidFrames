@@ -1,5 +1,5 @@
 local major = "LibHealComm-4.0"
-local minor = 67
+local minor = 1067
 assert(LibStub, string.format("%s requires LibStub.", major))
 
 local HealComm = LibStub:NewLibrary(major, minor)
@@ -25,8 +25,8 @@ local CreateFrame = CreateFrame
 local GetGlyphSocketInfo = GetGlyphSocketInfo
 local GetInventoryItemLink = GetInventoryItemLink
 local GetNumGlyphSockets = GetNumGlyphSockets
-local GetNumPartyMembers = GetNumPartyMembers
-local GetNumRaidMembers = GetNumRaidMembers
+local GetNumSubgroupMembers = GetNumSubgroupMembers
+local GetNumGroupMembers, IsInRaid = GetNumGroupMembers, IsInRaid
 local GetNumSpellTabs = GetNumSpellTabs
 local GetNumTalents = GetNumTalents
 local GetNumTalentTabs = GetNumTalentTabs
@@ -34,7 +34,7 @@ local GetRaidRosterInfo = GetRaidRosterInfo
 local GetSpellBonusHealing = GetSpellBonusHealing
 local GetSpellCritChance = GetSpellCritChance
 local GetSpellInfo = GetSpellInfo
-local GetSpellName = GetSpellName
+local GetSpellBookItemName, GetSpellBookItemInfo = GetSpellBookItemName, GetSpellBookItemInfo
 local GetSpellTabInfo = GetSpellTabInfo
 local GetTalentInfo = GetTalentInfo
 local GetTime = GetTime
@@ -185,6 +185,7 @@ end
 if( not HealComm.rankNumbers ) then
 	HealComm.rankNumbers = setmetatable({}, {
 		__index = function(tbl, index)
+			if index == nil then return 1 end
 			local number = tonumber(strmatch(index, "(%d+)")) or 1
 
 			rawset(tbl, index, number)
@@ -199,14 +200,15 @@ if( not HealComm.spellToID ) then
 	HealComm.spellToID = setmetatable({}, {
 		__index = function(tbl, index)
 			-- Find the spell from the spell book and cache the results!
-			local offset, numSpells = select(3, GetSpellTabInfo(GetNumSpellTabs()))
+			local tabs = GetNumSpellTabs()
+			if not tabs or tabs < 1 then return false end
+			local offset, numSpells = select(3, GetSpellTabInfo(tabs))
+			if not offset or not numSpells then return false end
 			for id=1, (offset + numSpells) do
-				-- Match, yay!
-				local spellName, spellRank = GetSpellName(id, BOOKTYPE_SPELL)
-				local name = spellName .. spellRank
-				if( index == name ) then
-					HealComm.tooltip:SetSpell(id, BOOKTYPE_SPELL)
-					local spellID = select(3, HealComm.tooltip:GetSpell())
+				local spellName, spellRank = GetSpellBookItemName(id, BOOKTYPE_SPELL)
+				if spellName and index == spellName .. (spellRank or "") then
+					local kind, spellID = GetSpellBookItemInfo(id, BOOKTYPE_SPELL)
+					if kind ~= "SPELL" then spellID = nil end
 					if( spellID ) then
 						rawset(tbl, index, spellID)
 						return spellID
@@ -1936,11 +1938,11 @@ end
 local instanceType
 local function updateDistributionChannel()
 	local lastChannel = distribution
-	if( instanceType == "pvp" or instanceType == "arena" ) then
-		distribution = "BATTLEGROUND"
-	elseif( GetNumRaidMembers() > 0 ) then
+	if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+		distribution = "INSTANCE_CHAT"
+	elseif IsInRaid() then
 		distribution = "RAID"
-	elseif( GetNumPartyMembers() > 0 ) then
+	elseif( GetNumSubgroupMembers() > 0 ) then
 		distribution = "PARTY"
 	else
 		distribution = nil
@@ -2073,6 +2075,7 @@ end
 
 -- Monitor glyph changes
 function HealComm:GlyphsUpdated(id)
+	if not id or not GetGlyphSocketInfo then return end
 	local spellID = glyphCache[id]
 
 	-- Invalidate the old cache value
@@ -2107,6 +2110,7 @@ end
 
 -- Cache player talent data for spells we need
 function HealComm:PLAYER_TALENT_UPDATE()
+	if not GetNumTalentTabs or not GetNumTalents then return end
 	for tabIndex=1, GetNumTalentTabs() do
 		for i=1, GetNumTalents(tabIndex) do
 			local name, _, _, _, spent = GetTalentInfo(tabIndex, i)
@@ -2511,7 +2515,7 @@ if( isHealerClass ) then
 	eventRegistered.SPELL_AURA_REMOVED_DOSE = true
 end
 
-function HealComm:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID, sourceName, sourceFlags, destGUID, destName, destFlags, ...)
+function HealComm:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, hideCaster, sourceGUID, sourceName, sourceFlags, sourceRaidFlags, destGUID, destName, destFlags, destRaidFlags, ...)
 	if( not eventRegistered[eventType] ) then return end
 
 	-- Heal or hot ticked that the library is tracking
@@ -2658,8 +2662,10 @@ end
 -- When the game tries to figure out the UnitID from the name it will prioritize players over non-players
 -- if there are conflicts in names it will pull the one with the least amount of current health
 function HealComm:UNIT_SPELLCAST_SENT(unit, spellName, spellRank, targetName)
+	spellRank = spellRank or ""
 	if( unit ~= "player" or not spellData[spellName] or not averageHeal[spellName][spellRank] ) then return end
 
+	targetName = targetName or ""
 	castTarget = strgsub(targetName, "(.-)%-(.*)$", "%1")
 	lastSentID = spellName .. spellRank
 
@@ -2684,6 +2690,7 @@ function HealComm:UNIT_SPELLCAST_SENT(unit, spellName, spellRank, targetName)
 end
 
 function HealComm:UNIT_SPELLCAST_START(unit, spellName, spellRank, id)
+	spellRank = spellRank or ""
 	if( unit ~= "player" or not spellData[spellName] or not averageHeal[spellName][spellRank] or UnitIsCharmed("player") or not UnitPlayerControlled("player") ) then return end
 	local nameID = spellName .. spellRank
 	local castGUID = castGUIDs[nameID]
@@ -2709,6 +2716,7 @@ end
 HealComm.UNIT_SPELLCAST_CHANNEL_START = HealComm.UNIT_SPELLCAST_START
 
 function HealComm:UNIT_SPELLCAST_SUCCEEDED(unit, spellName, spellRank, id)
+	spellRank = spellRank or ""
 	if( unit ~= "player" or not spellData[spellName] or id ~= castID or id == 0 ) then return end
 	local nameID = spellName .. spellRank
 
@@ -2718,6 +2726,7 @@ function HealComm:UNIT_SPELLCAST_SUCCEEDED(unit, spellName, spellRank, id)
 end
 
 function HealComm:UNIT_SPELLCAST_STOP(unit, spellName, spellRank, id)
+	spellRank = spellRank or ""
 	if( unit ~= "player" or not spellData[spellName] or id ~= castID ) then return end
 	local nameID = spellName .. spellRank
 
@@ -2727,6 +2736,7 @@ function HealComm:UNIT_SPELLCAST_STOP(unit, spellName, spellRank, id)
 end
 
 function HealComm:UNIT_SPELLCAST_CHANNEL_STOP(unit, spellName, spellRank, id)
+	spellRank = spellRank or ""
 	if( unit ~= "player" or not spellData[spellName] or id ~= castID ) then return end
 	local nameID = spellName .. spellRank
 
@@ -2737,6 +2747,7 @@ end
 
 -- Cast didn't go through, recheck any charge data if necessary
 function HealComm:UNIT_SPELLCAST_INTERRUPTED(unit, spellName, spellRank, id)
+	spellRank = spellRank or ""
 	if( unit ~= "player" or not spellData[spellName] or castID ~= id ) then return end
 
 	local guid = castGUIDs[spellName .. spellRank]
@@ -2747,6 +2758,7 @@ end
 
 -- It's faster to do heal delays locally rather than through syncing, as it only has to go from WoW -> Player instead of Caster -> WoW -> Player
 function HealComm:UNIT_SPELLCAST_DELAYED(unit, spellName, spellRank, id)
+	if not unit then return end
 	local casterGUID = UnitGUID(unit)
 	if( unit == "focus" or unit == "target" or not pendingHeals[casterGUID] or not pendingHeals[casterGUID][spellName] ) then return end
 
@@ -2964,10 +2976,10 @@ end
 
 -- Keep track of party GUIDs, ignored in raids as RRU will handle that mapping
 function HealComm:PARTY_MEMBERS_CHANGED()
-	if( GetNumRaidMembers() > 0 ) then return end
+	if IsInRaid() then return end
 	updateDistributionChannel()
 
-	if GetNumPartyMembers() == 0 then
+	if GetNumSubgroupMembers() == 0 then
 		if( wasInParty ) then
 			clearGUIDData()
 		end
@@ -2980,7 +2992,7 @@ function HealComm:PARTY_MEMBERS_CHANGED()
 
 	for i = 1, MAX_PARTY_MEMBERS do
 		local unit = "party" .. i
-		if( UnitExists(unit) ) then
+		if UnitExists(unit) and UnitGUID(unit) then
 			local guid = UnitGUID(unit)
 			local lastGroup = guidToGroup[guid]
 			guidToUnit[guid] = unit
@@ -3001,7 +3013,7 @@ function HealComm:RAID_ROSTER_UPDATE()
 	updateDistributionChannel()
 
 	-- Left raid, clear any cache we had
-	if GetNumRaidMembers() == 0 then
+	if not IsInRaid() then
 		if( wasInRaid ) then
 			clearGUIDData()
 		end
@@ -3009,9 +3021,9 @@ function HealComm:RAID_ROSTER_UPDATE()
 	end
 
 	-- Add new members
-	for i = 1, MAX_RAID_MEMBERS do
+	for i = 1, GetNumGroupMembers() do
 		local unit = "raid" .. i
-		if( UnitExists(unit) ) then
+		if UnitExists(unit) and UnitGUID(unit) then
 			local guid = UnitGUID(unit)
 			local lastGroup = guidToGroup[guid]
 			guidToUnit[guid] = unit
@@ -3026,6 +3038,11 @@ function HealComm:RAID_ROSTER_UPDATE()
 
 	sanityCheckMapping()
 	wasInRaid = true
+end
+
+function HealComm:GROUP_ROSTER_UPDATE()
+	self:RAID_ROSTER_UPDATE()
+	self:PARTY_MEMBERS_CHANGED()
 end
 
 -- PLAYER_ALIVE = got talent data
@@ -3069,7 +3086,7 @@ function HealComm:OnInitialize()
 	end
 
 	-- Cache glyphs initially
-    for id=1, GetNumGlyphSockets() do
+	for id=1, (GetNumGlyphSockets and GetGlyphSocketInfo and GetNumGlyphSockets() or 0) do
 		local enabled, _, glyphID = GetGlyphSocketInfo(id)
 		if( enabled and glyphID ) then
 			glyphCache[glyphID] = true
@@ -3081,7 +3098,7 @@ function HealComm:OnInitialize()
 
 	-- When first logging in talent data isn't available until at least PLAYER_ALIVE, so if we don't have data
 	-- will wait for that event otherwise will just cache it right now
-	if( GetNumTalentTabs() == 0 ) then
+	if GetNumTalentTabs and GetNumTalentTabs() == 0 then
 		self.eventFrame:RegisterEvent("PLAYER_ALIVE")
 	else
 		self:PLAYER_TALENT_UPDATE()
@@ -3159,12 +3176,10 @@ function HealComm:PLAYER_LOGIN()
 	self.eventFrame:UnregisterEvent("PLAYER_LOGIN")
 	self.eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	self.eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-	self.eventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
-	self.eventFrame:RegisterEvent("RAID_ROSTER_UPDATE")
+	self.eventFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
 
 	self:ZONE_CHANGED_NEW_AREA()
-	self:RAID_ROSTER_UPDATE()
-	self:PARTY_MEMBERS_CHANGED()
+	self:GROUP_ROSTER_UPDATE()
 end
 
 if( not IsLoggedIn() ) then

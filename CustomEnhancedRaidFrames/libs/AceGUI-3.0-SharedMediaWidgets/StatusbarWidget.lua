@@ -8,7 +8,7 @@ local AGSMW = LibStub("AceGUISharedMediaWidgets-1.0")
 
 do
 	local widgetType = "LSM30_Statusbar"
-	local widgetVersion = 12
+	local widgetVersion = 1012
 
 	local contentFrameCache = {}
 	local function ReturnSelf(self)
@@ -36,14 +36,14 @@ do
 				frame:SetHeight(18)
 				frame:SetHighlightTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]], "ADD")
 				frame:SetScript("OnClick", ContentOnClick)
-			local check = frame:CreateTexture("OVERLAY")
+			local check = frame:CreateTexture(nil, "OVERLAY")
 				check:SetWidth(16)
 				check:SetHeight(16)
 				check:SetPoint("LEFT",frame,"LEFT",1,-1)
 				check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
 				check:Hide()
 			frame.check = check
-			local bar = frame:CreateTexture("ARTWORK")
+			local bar = frame:CreateTexture(nil, "ARTWORK")
 				bar:SetHeight(16)
 				bar:SetPoint("LEFT",check,"RIGHT",1,0)
 				bar:SetPoint("RIGHT",frame,"RIGHT",-1,0)
@@ -65,6 +65,7 @@ do
 	end
 
 	local function OnAcquire(self)
+		self:SetList()
 		self:SetHeight(44)
 		self:SetWidth(200)
 	end

@@ -20,5 +20,4 @@
 	<Script file="LibCustomGlow-1.0\LibCustomGlow-1.0.lua"/>
 	<Script file="LibDeflate\LibDeflate.lua"/>
 	<Script file="LibButtonFacade\LibButtonFacade.lua"/>
-	<Include file="LibHealComm-4.0\LibHealComm-4.0.xml"/>
 </Ui>

@@ -160,6 +160,7 @@ function ADDON.StatusText_GetStatusInfo(frame)
 end
 
 function ADDON.StatusText_Revert()
+	if ADDON.DeferLayout() then return end
 	for frame in ADDON.IterateCompactFrames() do
 		if frame.statusTextERF then
 			frame.statusTextERF:Hide()

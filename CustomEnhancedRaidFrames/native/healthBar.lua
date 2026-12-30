@@ -41,9 +41,9 @@ function ADDON.HealthBar_Update(frame, groupType)
 end
 
 function ADDON.HealthBar_Revert()
+	if ADDON.DeferLayout() then return end
 	for frame in ADDON.IterateCompactFrames() do
-		frame.background:SetTexture("Interface\\RaidFrame\\Raid-Bar-Hp-Bg")
-		frame.background:SetTexCoord(0, 1, 0, 0.53125)
+		frame.background:SetAtlas("raidframe-hp-bg-white")
 
 		frame.healthBar.background:SetTexture(nil)
 

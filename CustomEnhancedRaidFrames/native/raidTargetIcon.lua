@@ -50,11 +50,12 @@ function ADDON.RaidTargetIcon_Update(frame, groupType)
 end
 
 function ADDON.RaidTargetIcon_Revert()
+	if ADDON.DeferLayout() then return end
 	for frame in ADDON.IterateCompactFrames() do
 		if frame.raidTargetIconERF then
 			frame.raidTargetIconERF:Hide()
 
-			if UnitExists(frame.unit) then
+			if frame.unit and UnitExists(frame.unit) then
 				CompactUnitFrame_UpdateRaidTargetIcon(frame)
 			end
 		end

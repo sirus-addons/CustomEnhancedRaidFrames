@@ -118,11 +118,6 @@ function ADDON:SetupOptions()
 						name = L["Enable Incoming Heal"],
 						desc = "",
 						disabled = false,
-						set = function(info, val)
-							self.db.profile.healPrediction[info[#info]] = val
-							ADDON:ToggleHealComm(val)
-							ADDON.HealPredictionUpdateAll()
-						end,
 					},
 					healThresholdSeconds = {
 						order = 3,

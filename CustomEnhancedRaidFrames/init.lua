@@ -15,9 +15,7 @@ local twipe = table.wipe
 
 local C_Timer = C_Timer
 local CopyTable = CopyTable
-local GetActiveRaidProfile = GetActiveRaidProfile
 local GetFramerate = GetFramerate
-local GetRaidProfileFlattenedOptions = GetRaidProfileFlattenedOptions
 local InCombatLockdown = InCombatLockdown
 local debugprofilestop = debugprofilestop
 
@@ -41,12 +39,11 @@ function ADDON:OnInitialize()
 
 	self:RegisterEvent("PLAYER_REGEN_ENABLED", "OnEvent")
 	self:RegisterEvent("PLAYER_ROLES_ASSIGNED", "OnEvent")
+	self:RegisterEvent("GROUP_ROSTER_UPDATE", "OnEvent")
+	self:RegisterEvent("PLAYER_ENTERING_WORLD", "OnEvent")
+	self:RegisterEvent("ADDON_LOADED", "OnEvent")
 
-	if CompactRaidFrameContainer_LayoutFrames then
-		self:SecureHook("CompactRaidFrameContainer_LayoutFrames")
-	else
-		self:SecureHook(CompactRaidFrameContainer, "LayoutFrames", "CompactRaidFrameContainer_LayoutFrames")
-	end
+	self:HookRaidContainer()
 	self:SecureHook("CompactUnitFrame_UpdateAll")
 	self:SecureHook("CompactUnitFrame_UpdateAuras", function(...)
 		ADDON.CompactUnitFrame_UpdateAuras(...)
@@ -81,43 +78,63 @@ function ADDON:OnInitialize()
 	self:SetupHidePlayerFrame()
 end
 
+function ADDON:HookRaidContainer()
+	if self.containerHooked then return end
+	local container = CompactRaidFrameContainer
+	if container and container.LayoutFrames then
+		self:SecureHook(container, "LayoutFrames", "CompactRaidFrameContainer_LayoutFrames")
+	elseif CompactRaidFrameContainer_LayoutFrames then
+		self:SecureHook("CompactRaidFrameContainer_LayoutFrames")
+	else
+		return
+	end
+	self.containerHooked = true
+	self:UnregisterEvent("ADDON_LOADED")
+end
+
 function ADDON:ShouldHidePlayerUnit(unit)
-	if not unit or not self.db or not UnitExists(unit) or not UnitIsUnit(unit, "player") then
+	if not self.db or not unit or not UnitExists(unit) or not UnitIsUnit(unit, "player") then
 		return false
 	end
-	if GetNumRaidMembers() > 0 then
-		return self.db.profile.raid.frames.hidePlayer
-	elseif GetNumPartyMembers() > 0 then
-		return self.db.profile.party.frames.hidePlayer
+	if IsInRaid() then
+		return self.db.profile.raid.frames.hidePlayer and not EditModeManagerFrame:AreRaidFramesForcedShown()
+	elseif GetNumSubgroupMembers() > 0 then
+		return self.db.profile.party.frames.hidePlayer and not EditModeManagerFrame:ArePartyFramesForcedShown()
 	end
 	return false
 end
 
 function ADDON:RemovePlayerFromGroup(frame)
+	if InCombatLockdown() then
+		self.hidePlayerPending = true
+		return
+	end
 	local name = frame:GetName()
-	local frameIndex
+	local members = frame.memberUnitFrames
+	local destination = 1
 	for i = 1, MEMBERS_PER_RAID_GROUP do
-		local unit = _G[name.."Member"..i].unit
-		if frameIndex then
-			CompactUnitFrame_SetUnit(_G[name.."Member"..frameIndex], unit)
-			frameIndex = frameIndex + 1
-		elseif unit and UnitIsUnit(unit, "player") then
-			frameIndex = i
+		local button = members and members[i] or _G[name.."Member"..i]
+		local unit = button and button.unit
+		if unit and UnitIsUnit(unit, "player") then
+			self.playerHidden = true
+		else
+			if destination ~= i then
+				local target = members and members[destination] or _G[name.."Member"..destination]
+				if target then CompactUnitFrame_SetUnit(target, unit) end
+			end
+			destination = destination + 1
 		end
 	end
-	if not frameIndex then return end
-	self.playerHidden = true
-
-	for i = frameIndex, MEMBERS_PER_RAID_GROUP do
-		CompactUnitFrame_SetUnit(_G[name.."Member"..i], nil)
+	if destination > MEMBERS_PER_RAID_GROUP then return end
+	for i = destination, MEMBERS_PER_RAID_GROUP do
+		local button = members and members[i] or _G[name.."Member"..i]
+		if button then CompactUnitFrame_SetUnit(button, nil) end
 	end
-	if frame.updateLayoutFunc then
-		frame:updateLayoutFunc()
-	end
+	if frame.updateLayoutFunc then frame:updateLayoutFunc() end
 end
 
 function ADDON:RemovePlayerFromContainer(container)
-	if not self:ShouldHidePlayerUnit("player") then return end
+	if not container or not container.flowFrames or not self:ShouldHidePlayerUnit("player") then return end
 	if InCombatLockdown() then
 		self.hidePlayerPending = true
 		return
@@ -129,41 +146,28 @@ function ADDON:RemovePlayerFromContainer(container)
 		local unit = type(frame) == "table" and frame.frameType ~= "raidFake" and frame.unit
 		if unit and (unit == "player" or unit:match("^raid%d+$")) and UnitIsUnit(unit, "player") then
 			FlowContainer_RemoveObject(container, frame)
+			if frame.unusedFunc then frame:unusedFunc() end
 			CompactUnitFrame_SetUnit(frame, nil)
 			removed = true
 		end
 	end
 	if not removed then return end
 	self.playerHidden = true
+	if container.ReleaseAllReservedFrames then container:ReleaseAllReservedFrames() end
 
 	if container.Layout then
 		container:SetSize(3000, 3000)
 		FlowContainer_DoLayout(container)
 		container:Layout()
+		if container.UpdateBorder then container:UpdateBorder() end
 	else
 		FlowContainer_DoLayout(container)
 	end
 end
 
 function ADDON:AssignPartyUnits(frame)
-	local name = frame and frame:GetName()
-	if not name then return end
-	local inParty = GetNumRaidMembers() == 0
-	local hide = inParty and self.db.profile.party.frames.hidePlayer and GetNumPartyMembers() > 0
-	local restore = inParty and not hide and not frame.RefreshMembers and _G[name.."Member1"].unit ~= "player"
-	if not hide and not restore then return end
-	if InCombatLockdown() then
-		self.hidePlayerPending = true
-		return
-	end
-
-	if hide then
+	if frame and not IsInRaid() and self:ShouldHidePlayerUnit("player") then
 		self:RemovePlayerFromGroup(frame)
-	else
-		CompactUnitFrame_SetUnit(_G[name.."Member1"], "player")
-		for i = 2, MEMBERS_PER_RAID_GROUP do
-			CompactUnitFrame_SetUnit(_G[name.."Member"..i], "party"..(i - 1))
-		end
 	end
 end
 
@@ -174,7 +178,7 @@ function ADDON:ApplyHidePlayer()
 	end
 	self.hidePlayerPending = nil
 
-	local inRaid = GetNumRaidMembers() > 0
+	local inRaid = IsInRaid()
 	local hide = self:ShouldHidePlayerUnit("player")
 	if not hide then
 		if not self.playerHidden then return end
@@ -192,18 +196,18 @@ function ADDON:ApplyHidePlayer()
 				end
 			end
 		end
-	elseif CompactPartyFrame and GetNumPartyMembers() > 0 then
-		if CompactPartyFrame.RefreshMembers and not hide then
-			CompactPartyFrame:RefreshMembers()
-		else
+	elseif CompactPartyFrame then
+		if hide then
 			self:AssignPartyUnits(CompactPartyFrame)
+		elseif CompactPartyFrame.RefreshMembers then
+			CompactPartyFrame:RefreshMembers()
 		end
 	end
 
 	if hide then
 		self:RemovePlayerFromContainer(CompactRaidFrameContainer)
-	elseif inRaid or GetActiveRaidProfile and GetNumPartyMembers() > 0 then
-		CompactRaidFrameContainer_TryUpdate(CompactRaidFrameContainer)
+	elseif inRaid and CompactRaidFrameContainer and CompactRaidFrameContainer.TryUpdate then
+		CompactRaidFrameContainer:TryUpdate()
 	end
 end
 
@@ -211,7 +215,7 @@ function ADDON:SetupHidePlayerFrame()
 	hooksecurefunc("CompactRaidGroup_UpdateUnits", function(frame)
 		if frame == CompactPartyFrame then
 			ADDON:AssignPartyUnits(frame)
-		elseif GetNumRaidMembers() > 0 and ADDON:ShouldHidePlayerUnit("player") then
+		elseif IsInRaid() and ADDON:ShouldHidePlayerUnit("player") then
 			if InCombatLockdown() then
 				ADDON.hidePlayerPending = true
 			else
@@ -220,20 +224,16 @@ function ADDON:SetupHidePlayerFrame()
 		end
 	end)
 
-	if CompactPartyFrame_OnLoad then
-		hooksecurefunc("CompactPartyFrame_OnLoad", function(frame)
+	local function HookParty()
+		if not CompactPartyFrame or ADDON.partyHooked == CompactPartyFrame then return end
+		ADDON.partyHooked = CompactPartyFrame
+		hooksecurefunc(CompactPartyFrame, "RefreshMembers", function(frame)
 			ADDON:AssignPartyUnits(frame)
 		end)
+		ADDON:AssignPartyUnits(CompactPartyFrame)
 	end
-
-	if CompactPartyFrame then
-		if CompactPartyFrame.RefreshMembers then
-			hooksecurefunc(CompactPartyFrame, "RefreshMembers", function(frame)
-				ADDON:AssignPartyUnits(frame)
-			end)
-		end
-		self:AssignPartyUnits(CompactPartyFrame)
-	end
+	if CompactPartyFrame_Generate then hooksecurefunc("CompactPartyFrame_Generate", HookParty) end
+	HookParty()
 end
 
 function ADDON:SetupDB()
@@ -308,33 +308,40 @@ function ADDON:SetInternalVariables()
 	end
 end
 
-function ADDON:OnEvent(event, ...)
-	local groupType = ADDON.GetGroupType()
+function ADDON:OnEvent(event)
+	if event == "ADDON_LOADED" then
+		self:HookRaidContainer()
+		return
+	end
+	if InCombatLockdown() then
+		self.deferred = true
+		self.hidePlayerPending = true
+		return
+	end
+	if event == "PLAYER_REGEN_ENABLED" and not self.deferred and not self.hidePlayerPending then
+		return
+	end
+	local refresh = self.deferred or event == "PLAYER_ENTERING_WORLD" or self.GetGroupType() ~= self.currentGroup
+	self.deferred = nil
+	if refresh then
+		self:GetRaidProfileSettings()
+		self:RefreshProfileSettings()
+	end
+	self:ApplyHidePlayer()
+	self:SafeRefresh()
+	self:CustomizeOptions()
+	if refresh then self.HealPredictionUpdateAll() end
+end
 
-	if event == "PLAYER_REGEN_ENABLED" then
-		if self.hidePlayerPending then
-			self:ApplyHidePlayer()
-		end
-		for frame in self.IterateCompactFrames(groupType) do
-			if self:AddSubFrames(frame, groupType) then
-				self.refreshQueue[frame] = "frame"
-			end
-		end
-		self:CoroutineUpdateFrames(groupType)
-
-		if self.deffered then
-			self:GetRaidProfileSettings()
-
-			self:SafeRefresh()
-
-			self.deffered = false
-		end
-	elseif event == "PLAYER_ROLES_ASSIGNED" then
-		self:CustomizeOptions()
+function ADDON.DeferLayout()
+	if InCombatLockdown() then
+		ADDON.deferred = true
+		return true
 	end
 end
 
 function ADDON:RefreshProfileSettings()
+	if ADDON.DeferLayout() then return end
 	local groupType = self.GetGroupType()
 
 	twipe(self.processedFrames)
@@ -347,7 +354,7 @@ function ADDON:RefreshProfileSettings()
 
 	if db.name.enabled and not self:IsHooked("CompactUnitFrame_UpdateName") then
 		self:SecureHook("CompactUnitFrame_UpdateName", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateName(frame, self.GetGroupType())
 		end)
 	elseif not db.name.enabled and self:IsHooked("CompactUnitFrame_UpdateName") then
@@ -356,7 +363,7 @@ function ADDON:RefreshProfileSettings()
 
 	if db.statusText.enabled and not self:IsHooked("CompactUnitFrame_UpdateStatusText") then
 		self:SecureHook("CompactUnitFrame_UpdateStatusText", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateStatusText(frame, self.GetGroupType())
 		end)
 	elseif not db.statusText.enabled and self:IsHooked("CompactUnitFrame_UpdateStatusText") then
@@ -365,7 +372,7 @@ function ADDON:RefreshProfileSettings()
 
 	if db.raidTargetIcon.enabled and not self:IsHooked("CompactUnitFrame_UpdateRaidTargetIcon") then
 		self:SecureHook("CompactUnitFrame_UpdateRaidTargetIcon", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateRaidTargetIcon(frame, self.GetGroupType())
 		end)
 	elseif not db.raidTargetIcon.enabled and self:IsHooked("CompactUnitFrame_UpdateRaidTargetIcon") then
@@ -374,7 +381,7 @@ function ADDON:RefreshProfileSettings()
 
 	if db.roleGroupIcon.enabled and not self:IsHooked("CompactUnitFrame_UpdateRoleGroupIcon") then
 		self:SecureHook("CompactUnitFrame_UpdateRoleGroupIcon", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateRoleGroupIcon(frame, self.GetGroupType())
 		end)
 	elseif not db.roleGroupIcon.enabled and self:IsHooked("CompactUnitFrame_UpdateRoleGroupIcon") then
@@ -384,7 +391,7 @@ function ADDON:RefreshProfileSettings()
 	local onlyHealerPowerBars = self:ShowResourceOnlyForHealers(groupType)
 	if (db.roleIcon.enabled or onlyHealerPowerBars) and not self:IsHooked("CompactUnitFrame_UpdateRoleIcon") then
 		self:SecureHook("CompactUnitFrame_UpdateRoleIcon", function(frame)
-			if ADDON.SkipFrame(frame) or not frame.unit then return end
+			if not ADDON.IsFrameOk(frame) or not frame.unit then return end
 			local groupType = self.GetGroupType()
 			self.RoleIcon_Update(frame, groupType)
 			self.PowerBar_Update(frame, groupType)
@@ -395,11 +402,11 @@ function ADDON:RefreshProfileSettings()
 
 	if db.readyCheckIcon.enabled and not self:IsHooked("CompactUnitFrame_UpdateReadyCheck") then
 		self:SecureHook("CompactUnitFrame_UpdateReadyCheck", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateReadyCheck(frame, self.GetGroupType())
 		end)
 		self:SecureHook("CompactUnitFrame_FinishReadyCheck", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.ReadyCheckIcon_Finish(frame, self.GetGroupType())
 		end)
 	elseif not db.readyCheckIcon.enabled and self:IsHooked("CompactUnitFrame_UpdateReadyCheck") then
@@ -409,7 +416,7 @@ function ADDON:RefreshProfileSettings()
 
 	if db.centerStatusIcon.enabled and not self:IsHooked("CompactUnitFrame_UpdateCenterStatusIcon") then
 		self:SecureHook("CompactUnitFrame_UpdateCenterStatusIcon", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateCenterStatusIcon(frame, self.GetGroupType())
 		end)
 	elseif not db.centerStatusIcon.enabled and self:IsHooked("CompactUnitFrame_UpdateCenterStatusIcon") then
@@ -418,7 +425,7 @@ function ADDON:RefreshProfileSettings()
 
 	if self.db.profile[self.currentGroup].frames.colorEnabled and not self:IsHooked("CompactUnitFrame_UpdateHealthColor") then
 		self:SecureHook("CompactUnitFrame_UpdateHealthColor", function(frame)
-			if ADDON.SkipFrame(frame) then return end
+			if not ADDON.IsFrameOk(frame) then return end
 			self.CompactUnitFrame_UpdateHealthColor(frame, self.GetGroupType())
 		end)
 	elseif not self.db.profile[self.currentGroup].frames.colorEnabled and self:IsHooked("CompactUnitFrame_UpdateHealthColor") then
@@ -437,6 +444,7 @@ end
 
 -- Profiles
 function ADDON:CompactUnitFrameProfiles_ApplyProfile(profile)
+	if ADDON.DeferLayout() then return end
 	self:GetRaidProfileSettings(profile)
 
 	if self.Masque then
@@ -464,11 +472,20 @@ function ADDON.ReloadSetting()
 end
 
 function ADDON:OnProfileUpdated()
+	if InCombatLockdown() then
+		self.deferred = true
+		self.hidePlayerPending = true
+		return
+	end
+	self:GetRaidProfileSettings()
 	self.ReloadSetting()
 	self:ApplyHidePlayer()
+	self.HealPredictionUpdateAll()
 end
 
 function ADDON:OnUnitFrameSetUp(frame)
+	if self.SkipFrame(frame) then return end
+	if ADDON.DeferLayout() then return end
 	self:GetRaidProfileSettings()
 
 	local name = frame:GetName()
@@ -477,61 +494,32 @@ function ADDON:OnUnitFrameSetUp(frame)
 	end
 end
 
-function ADDON:GetRaidProfileSettings(profile)
+function ADDON:GetRaidProfileSettings()
 	self.ResetComponentScale()
-
-	if not GetActiveRaidProfile then
-		self.displayBorder = EditModeManagerFrame:ShouldRaidFrameDisplayBorder(self.GetUnitFrameSystemIndex(self.GetGroupType()))
-		self.displayPowerBar = DefaultCompactUnitFrameSetupOptions.displayPowerBar
-		self.displayOnlyHealerPowerBars = DefaultCompactUnitFrameSetupOptions.displayOnlyHealerPowerBars
-		self.useClassColors = DefaultCompactUnitFrameOptions.useClassColors
-		return
-	end
-
-	local settings
-
-	if InCombatLockdown() then
-		profile = profile or self.db.profile.current_profile
-		settings = self.db.profile.saved_profiles[profile] or self.db.profile.saved_profiles.default
-		self.deffered = true
-	else
-		profile = profile or GetActiveRaidProfile()
-		settings = GetRaidProfileFlattenedOptions(profile)
-
-		if not settings then
-			settings = self.db.profile.saved_profiles[profile] or self.db.profile.saved_profiles.default
-		end
-	end
-
-	self.displayBorder = settings.displayBorder
-	self.displayPowerBar = settings.displayPowerBar
-	self.useClassColors = settings.useClassColors
-
-	local savedProfile = {}
-	savedProfile.displayBorder = settings.displayBorder
-	savedProfile.displayPowerBar = settings.displayPowerBar
-	savedProfile.useClassColors = settings.useClassColors
-
-	self.db.profile.current_profile = profile
-	self.db.profile.saved_profiles[profile] = savedProfile
+	local setup = DefaultCompactUnitFrameSetupOptions
+	local index = self.GetUnitFrameSystemIndex(self.GetGroupType())
+	self.displayBorder = EditModeManagerFrame:ShouldRaidFrameDisplayBorder(index)
+	self.displayPowerBar = setup.displayPowerBar
+	self.displayOnlyHealerPowerBars = setup.displayOnlyHealerPowerBars
+	self.useClassColors = DefaultCompactUnitFrameOptions.useClassColors
 end
+
 
 -- Config
 function ADDON:ConfigOptionsOpen()
 	local tabsP = self.dialog.general.obj.children and self.dialog.general.obj.children[2]
 
-	if tabsP then
+	if tabsP and tabsP.SelectTab then
 		tabsP:SelectTab(ADDON.GetGroupType())
 	end
 
-	if not self.optionsTicker then
-		self.optionsTicker = C_Timer:NewTicker(5, function() self:CustomizeOptions() end)
+	if not self.optionsTicker and C_Timer and C_Timer.NewTicker then
+		self.optionsTicker = C_Timer.NewTicker(5, function() self:CustomizeOptions() end)
 	end
 end
 
 function ADDON:OnOptionShow()
 	self.isOptionsShown = true
-	self:ShowRaidFrame()
 	self:ConfigOptionsOpen()
 end
 
@@ -541,22 +529,6 @@ function ADDON:OnOptionHide()
 		self.optionsTicker:Cancel()
 		self.optionsTicker = nil
 	end
-	self:HideRaidFrame()
-end
-
-function ADDON:ShowRaidFrame()
-	if GetDisplayedAllyFrames and not InCombatLockdown() and not GetDisplayedAllyFrames() then
-		CompactRaidFrameContainer:Show()
-		CompactRaidFrameManager:Show()
-	end
-end
-
-function ADDON:HideRaidFrame()
-	if GetDisplayedAllyFrames and not InCombatLockdown() and not GetDisplayedAllyFrames() then
-		CompactRaidFrameContainer:Hide()
-		CompactRaidFrameManager:Hide()
-	end
-
 	self:HideVirtual()
 end
 
@@ -593,13 +565,23 @@ function ADDON.OnUpdate(self, elapsed)
 			end
 		end
 	end
+	ADDON.ResumeFrames(self, elapsed)
+end
 
+function ADDON.ResumeFrames(self, elapsed)
 	if ADDON.COROUTINE then
+		if InCombatLockdown() then
+			ADDON.deferred = true
+			ADDON.COROUTINE = nil
+			twipe(ADDON.refreshQueue)
+			if not ADDON.reloadSettingsCooldown then self:Hide() end
+			return
+		end
 		local frametimeStep = ADDON.FRAMETIME_TARGET - elapsed
 
 		if frametimeStep ~= 0 then
 			frametimeStep = frametimeStep * 1000
-			ADDON.FRAMETIME_AVAILABLE = math.max(5, ADDON.FRAMETIME_AVAILABLE + frametimeStep)
+			ADDON.FRAMETIME_AVAILABLE = math.max(1, math.min(8, ADDON.FRAMETIME_AVAILABLE + frametimeStep))
 		end
 
 		ADDON.COROUTINE_TIMESTAMP = debugprofilestop()
@@ -610,11 +592,11 @@ function ADDON.OnUpdate(self, elapsed)
 
 		if not status then
 			ADDON.COROUTINE = nil
-			self:Hide()
+			if not ADDON.reloadSettingsCooldown then self:Hide() end
 			geterrorhandler()(err)
 		elseif coroutine.status(ADDON.COROUTINE) == "dead" then
 			ADDON.COROUTINE = nil
-			self:Hide()
+			if not ADDON.reloadSettingsCooldown then self:Hide() end
 		end
 	elseif not ADDON.reloadSettingsCooldown then
 		self:Hide()
@@ -626,7 +608,7 @@ function ADDON.RefrashCoroutine(groupType, isInCombatLockdown)
 	while frame do
 		if fType == "frame" then
 			ADDON:LayoutFrame(frame, groupType, isInCombatLockdown)
-			ADDON.MasqueSupport(frame)
+			if ADDON.IsFrameOk(frame) then ADDON.MasqueSupport(frame) end
 		elseif fType == "group" then
 			ADDON:LayoutGroup(frame, groupType, isInCombatLockdown)
 		end
@@ -640,12 +622,14 @@ function ADDON.RefrashCoroutine(groupType, isInCombatLockdown)
 end
 
 function ADDON:RefreshConfig(virtualGroupType)
+	if ADDON.DeferLayout() then return end
 	local groupType = self.GetGroupType()
 
 	if self.virtual.shown then
 		self:ShowVirtual(virtualGroupType)
 	end
 
+	twipe(self.refreshQueue)
 	for group in self.IterateCompactGroups(groupType) do
 		self.refreshQueue[group] = "group"
 	end
@@ -654,34 +638,20 @@ function ADDON:RefreshConfig(virtualGroupType)
 		self.refreshQueue[frame] = "frame"
 	end
 
-	self:CoroutineUpdateFrames(groupType)
+	self:CoroutineUpdateFrames()
 end
 
-function ADDON:CoroutineUpdateFrames(groupType)
-	if not self.COROUTINE and tCount(self.refreshQueue) ~= 0 then
+function ADDON:CoroutineUpdateFrames()
+	if ADDON.DeferLayout() then return end
+	if not self.COROUTINE and next(self.refreshQueue) then
 		self.COROUTINE = coroutine.create(self.RefrashCoroutine)
 
-		local framerate = GetFramerate()
+		local framerate = math.max(1, GetFramerate())
 		self.FRAMETIME_TARGET = framerate > 63 and (1 / 60) or (1 / 55)
-		self.FRAMETIME_AVAILABLE = 1000 / framerate - self.FRAMETIME_RESERVE
-
-		local isInCombatLockdown = InCombatLockdown()
-		if not groupType then
-			groupType = self.GetGroupType()
-		end
-
-		local status, err = coroutine.resume(self.COROUTINE, groupType, isInCombatLockdown)
-		if not status then
-			self.COROUTINE = nil
-			self.UpdateHandler:Hide()
-			geterrorhandler()(err)
-		elseif coroutine.status(self.COROUTINE) == "dead" then
-			self.COROUTINE = nil
-			self.UpdateHandler:Hide()
-		else
-			self.UpdateHandler:Show()
-			return true
-		end
+		self.FRAMETIME_AVAILABLE = math.max(1, math.min(8, 1000 / framerate - self.FRAMETIME_RESERVE))
+		self.UpdateHandler:Show()
+		self.ResumeFrames(self.UpdateHandler, self.FRAMETIME_TARGET)
+		return self.COROUTINE ~= nil
 	end
 end
 

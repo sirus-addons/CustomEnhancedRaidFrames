@@ -56,7 +56,7 @@ function ADDON.CenterStatusIcon_Update(frame, groupType)
 			frame.centerStatusIcon.texture:SetVertexColor(1, 1, 1, 1)
 		end
 		frame.centerStatusIcon:Show()
-	elseif frame.optionTable.displayIncomingSummon and C_IncomingSummon.HasIncomingSummon(frame.unit) then
+	elseif frame.optionTable.displayIncomingSummon and C_IncomingSummon and C_IncomingSummon.HasIncomingSummon(frame.unit) then
 		local status = C_IncomingSummon.IncomingSummonStatus(frame.unit)
 		if status == Enum.SummonStatus.Pending then
 			if db.useCustomTextures and db.hasIncomingSummonPending ~= "" then
@@ -92,6 +92,7 @@ function ADDON.CenterStatusIcon_Update(frame, groupType)
 end
 
 function ADDON.CenterStatusIcon_Revert()
+	if ADDON.DeferLayout() then return end
 	local groupType = ADDON.GetGroupType()
 	local size = 11 * ADDON.NativeComponentScale(groupType) * 2
 
@@ -103,7 +104,7 @@ function ADDON.CenterStatusIcon_Revert()
 
 			frame.centerStatusIcon.texture:SetVertexColor(1, 1, 1, 1)
 
-			if UnitExists(frame.unit) then
+			if frame.unit and UnitExists(frame.unit) then
 				CompactUnitFrame_UpdateCenterStatusIcon(frame)
 			end
 		end

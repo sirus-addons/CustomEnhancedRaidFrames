@@ -74,11 +74,12 @@ function ADDON.RoleIcon_Update(frame, groupType)
 end
 
 function ADDON.RoleIcon_Revert()
+	if ADDON.DeferLayout() then return end
 	for frame in ADDON.IterateCompactFrames() do
 		if frame.roleIconERF then
 			frame.roleIconERF:Hide()
 
-			if UnitExists(frame.unit) then
+			if frame.unit and UnitExists(frame.unit) then
 				CompactUnitFrame_UpdateRoleIcon(frame)
 			end
 		end

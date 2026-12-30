@@ -23,7 +23,7 @@
 -- LICENSE: ChatThrottleLib is released into the Public Domain
 --
 
-local CTL_VERSION = 24
+local CTL_VERSION = 1024
 
 local _G = _G
 
@@ -31,17 +31,7 @@ if _G.ChatThrottleLib then
 	if _G.ChatThrottleLib.version >= CTL_VERSION then
 		-- There's already a newer (or same) version loaded. Buh-bye.
 		return
-	elseif not _G.ChatThrottleLib.securelyHooked then
-		print("ChatThrottleLib: Warning: There's an ANCIENT ChatThrottleLib.lua (pre-wow 2.0, <v16) in an addon somewhere. Get the addon updated or copy in a newer ChatThrottleLib.lua (>=v16) in it!")
-		-- ATTEMPT to unhook; this'll behave badly if someone else has hooked...
-		-- ... and if someone has securehooked, they can kiss that goodbye too... >.<
-		_G.SendChatMessage = _G.ChatThrottleLib.ORIG_SendChatMessage
-		if _G.ChatThrottleLib.ORIG_SendAddonMessage then
-			_G.SendAddonMessage = _G.ChatThrottleLib.ORIG_SendAddonMessage
-		end
 	end
-	_G.ChatThrottleLib.ORIG_SendChatMessage = nil
-	_G.ChatThrottleLib.ORIG_SendAddonMessage = nil
 end
 
 if not _G.ChatThrottleLib then
@@ -76,7 +66,15 @@ local strlen = string.len
 local GetFramerate = GetFramerate
 local strlower = string.lower
 local unpack,type,pairs,wipe = unpack,type,pairs,table.wipe
-local UnitInRaid,GetNumPartyMembers = UnitInRaid,GetNumPartyMembers
+local IsInRaid, GetNumSubgroupMembers = IsInRaid, GetNumSubgroupMembers
+
+local function canSend(chattype)
+	local dest = strlower(chattype or "")
+	if dest == "raid" or dest == "raid_warning" then return IsInRaid() end
+	if dest == "party" then return GetNumSubgroupMembers() > 0 end
+	if dest == "instance_chat" then return IsInGroup(LE_PARTY_CATEGORY_INSTANCE) end
+	return true
+end
 
 
 -----------------------------------------------------------------------
@@ -298,25 +296,20 @@ function ChatThrottleLib:Despool(Prio)
 		else
 			Prio.Ring.pos = Prio.Ring.pos.next
 		end
-		local didSend=false
-		local lowerDest = strlower(msg[3] or "")
-		if lowerDest == "raid" and not UnitInRaid("player") then
-			-- do nothing
-		elseif lowerDest == "party" and GetNumPartyMembers() == 0 then
-			-- do nothing
-		else
+		local dest = msg.chattype or (msg.f == _G.SendChatMessage and msg[2] or msg[3])
+		local didSend = false
+		if canSend(dest) then
 			Prio.avail = Prio.avail - msg.nSize
 			bMyTraffic = true
 			msg.f(unpack(msg, 1, msg.n))
 			bMyTraffic = false
 			Prio.nTotalSent = Prio.nTotalSent + msg.nSize
-			DelMsg(msg)
 			didSend = true
 		end
-		-- notify caller of delivery (even if we didn't send it)
-		if msg.callbackFn then
-			msg.callbackFn (msg.callbackArg, didSend)
-		end
+		local callbackFn, callbackArg = msg.callbackFn, msg.callbackArg
+		msg.chattype, msg.callbackFn, msg.callbackArg = nil, nil, nil
+		DelMsg(msg)
+		if callbackFn then callbackFn(callbackArg, didSend) end
 		-- USER CALLBACK MAY ERROR
 	end
 end
@@ -423,6 +416,10 @@ function ChatThrottleLib:SendChatMessage(prio, prefix,   text, chattype, languag
 
 	-- Check if there's room in the global available bandwidth gauge to send directly
 	if not self.bQueueing and nSize < self:UpdateAvail() then
+		if not canSend(chattype) then
+			if callbackFn then callbackFn(callbackArg, false) end
+			return
+		end
 		self.avail = self.avail - nSize
 		bMyTraffic = true
 		_G.SendChatMessage(text, chattype, language, destination)
@@ -440,6 +437,7 @@ function ChatThrottleLib:SendChatMessage(prio, prefix,   text, chattype, languag
 	msg.f = _G.SendChatMessage
 	msg[1] = text
 	msg[2] = chattype or "SAY"
+	msg.chattype = msg[2]
 	msg[3] = language
 	msg[4] = destination
 	msg.n = 4
@@ -469,6 +467,10 @@ function ChatThrottleLib:SendAddonMessage(prio, prefix, text, chattype, target, 
 
 	-- Check if there's room in the global available bandwidth gauge to send directly
 	if not self.bQueueing and nSize < self:UpdateAvail() then
+		if not canSend(chattype) then
+			if callbackFn then callbackFn(callbackArg, false) end
+			return
+		end
 		self.avail = self.avail - nSize
 		bMyTraffic = true
 		_G.SendAddonMessage(prefix, text, chattype, target)
@@ -487,6 +489,7 @@ function ChatThrottleLib:SendAddonMessage(prio, prefix, text, chattype, target, 
 	msg[1] = prefix
 	msg[2] = text
 	msg[3] = chattype
+	msg.chattype = chattype
 	msg[4] = target
 	msg.n = (target~=nil) and 4 or 3;
 	msg.nSize = nSize
@@ -513,5 +516,3 @@ if(WOWB_VER) then
 	ChatThrottleLib.Frame:RegisterEvent("CHAT_MSG_SAY")
 end
 ]]
-
-

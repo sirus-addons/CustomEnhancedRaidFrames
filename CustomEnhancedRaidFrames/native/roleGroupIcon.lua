@@ -41,10 +41,12 @@ function ADDON.RoleGroupIcon_Update(frame, groupType)
 	local db = ADDON.db.profile[groupType].nameAndIcons.roleGroupIcon
 	if not db.enabled then return end
 
-	local raidID = UnitInRaid(frame.unit);
-	if (raidID and select(2, GetRaidRosterInfo(raidID + 1)) > 0 or UnitIsGroupLeader(frame.unit)) then
+	local raidID = UnitInRaid(frame.unit)
+	local rank = raidID and select(2, GetRaidRosterInfo(raidID)) or 0
+	local leader = UnitIsGroupLeader(frame.unit) or rank == 2
+	if leader or rank == 1 or UnitIsGroupAssistant(frame.unit) then
 		if not db.hide then
-			local role = (UnitIsGroupLeader(frame.unit) or select(2, GetRaidRosterInfo(raidID + 1)) == 2) and "Leader" or "Assistant"
+			local role = leader and "Leader" or "Assistant"
 			frame.roleGroupIconERF:SetTexture("Interface\\GroupFrame\\UI-Group-"..role.."Icon")
 			frame.roleGroupIconERF:Show()
 		else
@@ -59,11 +61,12 @@ function ADDON.RoleGroupIcon_Update(frame, groupType)
 end
 
 function ADDON.RoleGroupIcon_Revert()
+	if ADDON.DeferLayout() then return end
 	for frame in ADDON.IterateCompactFrames() do
 		if frame.roleGroupIconERF then
 			frame.roleGroupIconERF:Hide()
 
-			if UnitExists(frame.unit) then
+			if frame.unit and UnitExists(frame.unit) then
 				CompactUnitFrame_UpdateRoleGroupIcon(frame)
 			end
 		end

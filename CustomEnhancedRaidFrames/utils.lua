@@ -15,7 +15,6 @@ local twipe = table.wipe
 local strfind, strformat, strgmatch, strgsub, strlower, strmatch, strtrim = string.find, string.format, string.gmatch, string.gsub, string.lower, string.match, string.trim
 
 local CreateFrame = CreateFrame
-local GetNumRaidMembers = GetNumRaidMembers
 local GetRaidRosterInfo = GetRaidRosterInfo
 local UnitClass = UnitClass
 local UnitExists = UnitExists
@@ -140,18 +139,19 @@ ADDON.rowsGrows = {
 }
 
 function ADDON.GetUnitRole(unit)
+	if not unit or not UnitExists(unit) then return "NONE" end
 	if UnitInVehicle(unit) and UnitHasVehicleUI(unit) then
 		return "VEHICLE"
 	end
 
 	local raidID = UnitInRaid(unit)
-	if raidID and select(10, GetRaidRosterInfo(raidID + 1)) then
-		return (select(10, GetRaidRosterInfo(raidID + 1))) or "NONE", true
-	else
-		local isTank, isHealer, isDamage = UnitGroupRolesAssigned(unit);
-		local role = isTank and "TANK" or isHealer and "HEALER" or isDamage and "DAMAGER"
-		return role or "NONE"
+	local assigned = raidID and select(10, GetRaidRosterInfo(raidID))
+	if assigned == "MAINTANK" or assigned == "MAINASSIST" then
+		return assigned, true
 	end
+	local role = UnitGroupRolesAssigned(unit)
+	if role == "TANK" or role == "HEALER" or role == "DAMAGER" then return role end
+	return "NONE"
 end
 
 function ADDON.GetAuraFrames(frame, subFrameType)
@@ -180,14 +180,15 @@ function ADDON:SetUpSubFramesPositionsAndSize(frame, subFrameType, groupType)
 	local frameNum = 1
 	local typedframe, anchor1, anchor2, relativeFrame, xOffset, yOffset
 	local db = self.db.profile[groupType][subFrameType]
+	local perRow = math.max(1, db.numInRow)
 	local size = db.size * (subFrameType ~= "dispelDebuffFrames" and self.ComponentScale(groupType) or 1)
 	local typedframes = self.GetAuraFrames(frame, subFrameType)
-
+	if not typedframes then return end
 	while frameNum <= #typedframes do
 		if frameNum == 1 then
 			anchor1, relativeFrame, anchor2 = db.anchorPoint, frame, db.anchorPoint
-		elseif (frameNum - 1) % db.numInRow == 0 then
-			anchor1, relativeFrame, anchor2 = self.rowsPositions[db.rowsGrowDirection][1], typedframes[frameNum - db.numInRow], self.rowsPositions[db.rowsGrowDirection][2]
+		elseif (frameNum - 1) % perRow == 0 then
+			anchor1, relativeFrame, anchor2 = self.rowsPositions[db.rowsGrowDirection][1], typedframes[frameNum - perRow], self.rowsPositions[db.rowsGrowDirection][2]
 		else
 			anchor1, relativeFrame, anchor2 = self.mirrorPositions[db.growDirection][1], typedframes[frameNum - 1], self.mirrorPositions[db.growDirection][2]
 		end
@@ -254,10 +255,11 @@ function ADDON.StopGlow(frame, db, key, gType)
 end
 
 function ADDON.MasqueSupport(frame)
-	if not ADDON.Masque then return end
+	if not ADDON.Masque or not ADDON.IsFrameOk(frame) then return end
+	if ADDON.DeferLayout() then return end
 	local enabled = ADDON.db.profile.Masque
 
-	for _, typedframe in ipairs(ADDON.GetAuraFrames(frame, "buffFrames")) do
+	for _, typedframe in ipairs(ADDON.GetAuraFrames(frame, "buffFrames") or {}) do
 		if enabled then
 			ADDON.Masque.buffFrames:AddButton(typedframe)
 		else
@@ -265,7 +267,7 @@ function ADDON.MasqueSupport(frame)
 		end
 	end
 
-	for _, typedframe in ipairs(ADDON.GetAuraFrames(frame, "debuffFrames")) do
+	for _, typedframe in ipairs(ADDON.GetAuraFrames(frame, "debuffFrames") or {}) do
 		if enabled then
 			ADDON.Masque.debuffFrames:AddButton(typedframe)
 		else
@@ -294,7 +296,7 @@ function ADDON:Offsets(anchor, frame, groupType, force)
 
 	if not force then
 		if self:ShowResourceOnlyForHealers(groupType) and self.displayPowerBar then
-			displayPowerBar = frame.unit and ADDON.GetUnitRole(frame.unit) == "HEALER"
+			displayPowerBar = frame.unit and UnitGroupRolesAssigned(frame.unit) == "HEALER"
 		else
 			displayPowerBar = self.displayPowerBar
 		end
@@ -328,6 +330,7 @@ function ADDON:Offsets(anchor, frame, groupType, force)
 end
 
 function ADDON:AddSubFrames(frame, groupType)
+	if ADDON.DeferLayout() then return end
 	if not self.IsFrameOk(frame) then return end
 
 	local created
@@ -347,11 +350,14 @@ function ADDON:AddSubFrames(frame, groupType)
 		end
 
 		local typedFrames = self.GetAuraFrames(frame, subFrameType)
-		for i = #typedFrames + 1, db.num do
+		for i = typedFrames and #typedFrames + 1 or db.num + 1, db.num do
 			local typedFrame = _G[frameName..i]
 			if not typedFrame then
 				typedFrame = CreateFrame("Button", frameName..i, frame, template)
-				tremove(frame[subFrameType])
+				local native = frame[subFrameType]
+				if native[#native] == typedFrame then
+					tremove(native)
+				end
 			end
 			typedFrames[i] = typedFrame
 			created = true
@@ -365,6 +371,7 @@ function ADDON:AddSubFrames(frame, groupType)
 end
 
 function ADDON.UpdateAllCompactFrames(func)
+	if ADDON.DeferLayout() then return end
 	local groupType = ADDON.GetGroupType()
 	if type(func) == "function" then
 		for frame in ADDON.IterateCompactFrames(groupType) do
@@ -434,6 +441,7 @@ end
 function ADDON:SmartAnchoring(frame, groupType)
 	local db = self.db.profile[groupType].debuffFrames
 	local typedframes = self.GetAuraFrames(frame, "debuffFrames")
+	if not typedframes then return end
 	local frameNum = 1
 	local typedframe, anchor1, anchor2, relativeFrame, xOffset, yOffset
 
@@ -442,7 +450,7 @@ function ADDON:SmartAnchoring(frame, groupType)
 	local rowStart = 1
 
 	while frameNum <= #typedframes do
-		local rowLen = db.numInRow
+		local rowLen = math.max(1, db.numInRow)
 		local index = 1
 		local bigs = 0
 
@@ -514,18 +522,14 @@ end
 function ADDON.ColorByClass(unit)
 	local _, class = UnitClass(unit)
 
-	if class then
-		return RAID_CLASS_COLORS[class]
-	else
-		return RAID_CLASS_COLORS.PRIEST
-	end
+	return RAID_CLASS_COLORS[class] or RAID_CLASS_COLORS.PRIEST
 end
 
 function ADDON.ReverseGroupType(groupType)
 	return groupType == "party" and "raid" or "party"
 end
 
-function ADDON.IterateCompactFrames(groupType)
+function ADDON.IterateCompactFrames(groupType, includeMini)
 	local index = 0
 	local groupIndex = 1
 	local frame, doneRaid, doneParty, doneOldStyle
@@ -535,6 +539,7 @@ function ADDON.IterateCompactFrames(groupType)
 			doneParty = true
 		else
 			doneRaid = true
+			doneOldStyle = true
 		end
 	end
 
@@ -576,12 +581,11 @@ function ADDON.IterateCompactFrames(groupType)
 		while not doneOldStyle do
 			index = index + 1
 			frame = _G["CompactRaidFrame"..index]
-
-			if frame then
-				return frame
-			else
+			if not frame then
 				doneOldStyle = true
 				break
+			elseif includeMini or not ADDON.IsMiniFrame(frame) then
+				return frame
 			end
 		end
 	end
@@ -592,7 +596,7 @@ function ADDON.IterateCompactGroups(isInRaid)
 	local groupFrame
 
 	return function()
-		while groupIndex <= 8 do
+		while groupIndex < 8 do
 			groupIndex = groupIndex + 1
 
 			if isInRaid == "raid" then
@@ -622,11 +626,10 @@ function ADDON.IterateSubFrameTypes(exclude)
 end
 
 function ADDON.SanitazeString(str)
-	local key = strmatch(str, "[^--]+")
-
-	if not key then return end
+	local key = strmatch(str, "^(.-)%s*%-%-") or str
 
 	key = strtrim(key)
+	if key == "" then return end
 	key = strlower(key)
 	key = strgsub(key, "\"", "")
 	key = strgsub(key, ",", "")
@@ -710,14 +713,14 @@ function ADDON:DecompressData(data)
 			return false
 		end
 
-		local dataSerialized = LibDeflate:DecompressDeflate(dataCompressed)
-		if not dataSerialized then
+		local dataSerialized, trailing = LibDeflate:DecompressDeflate(dataCompressed)
+		if not dataSerialized or trailing ~= 0 then
 			self:Print(L["Couldn't uncompress the data"])
 			return false
 		end
 
-		local success, result = LibAceSerializer:Deserialize(dataSerialized)
-		if not success then
+		local success, result, extra = LibAceSerializer:Deserialize(dataSerialized)
+		if not success or extra ~= nil then
 			self:Print(L["Couldn't unserialize the data"])
 			return false
 		end
@@ -775,24 +778,98 @@ function ADDON:ExportCurrentProfile(text)
 	self.ProfileFrame:Show()
 end
 
-function ADDON:ImportCurrentProfile(text)
-	local db = self:DecompressData(text)
-	if type(db) ~= "table" then
-		if db then
-			self:Print(L["Couldn't unserialize the data"])
+local importRanges = {
+	num = {0, 10, true}, numInRow = {1, 10, true}, size = {1, 64, true}, bigDebuffSize = {1, 100, true},
+	powerBarHeight = {1, 50, true}, precision = {1, 3, true}, xOffset = {-200, 200, true}, yOffset = {-200, 200, true},
+	alpha = {0.1, 1}, backgoundAlpha = {0.1, 1}, healThresholdSeconds = {0, 6}, healMaxOverflowPercent = {1, 2},
+	N = {1, 20, true}, th = {0.1, 10}, frequency = {-1, 1}, scale = {1, 1},
+}
+
+local function ValidProfileNumber(key, value, settings)
+	if type(key) == "number" then return value >= 0 and value <= 1 end
+	if settings.frequency and (key == "xOffset" or key == "yOffset") and (value < -100 or value > 100) then return false end
+	local range = importRanges[key == "size" and settings.num and "bigDebuffSize" or key]
+	return range and value >= range[1] and value <= range[2] and (not range[3] or value % 1 == 0)
+end
+
+local function ValidProfileString(key, value, default)
+	if strfind(value, "%z") then return false end
+	if type(key) == "number" then return value == default end
+	if key == "anchorPoint" then return ADDON.rowsGrows[value] end
+	if key == "growDirection" or key == "rowsGrowDirection" then return ADDON.rowsPositions[value] end
+	if key == "type" then return PRIVATE.DEFAULTS_GLOW[value] end
+	if key == "flag" then return value == "None" or value == "OUTLINE" or value == "THICKOUTLINE" or value == "MONOCHROME" end
+	if key == "hJustify" then return value == "LEFT" or value == "CENTER" or value == "RIGHT" end
+	if key == "texture" or key == "powerBarTexture" or key == "font" then return strtrim(value) ~= "" end
+	return true
+end
+
+local function CopyProfileSettings(source, settings, section)
+	if type(source) ~= "table" then return false end
+	if section == "saved_profiles" then
+		local original = settings.default
+		for name, profile in pairs(source) do
+			if type(name) ~= "string" or name == "" or strfind(name, "%z") or type(profile) ~= "table" then return false end
+			settings[name] = CopyTable(original)
+			if profile.useClassColors ~= nil then settings[name].useClassColors = false end
 		end
+	elseif settings.tracking then
+		local text = source.trackingStr
+		if section == "glowBlockList" and source.excludeStr ~= nil then
+			settings.excludeStr = ""
+			text = source.excludeStr
+		end
+		if type(text) ~= "string" then return false end
+		settings.tracking = section == "frames" and ADDON.SanitizeStringsByUnit(text) or ADDON.SanitizeStrings(text)
+	elseif settings.exclude then
+		if type(source.excludeStr) ~= "string" then return false end
+		settings.exclude = ADDON.SanitizeStrings(source.excludeStr)
+	end
+
+	for key in pairs(source) do
+		if settings[key] == nil then return false end
+	end
+	for key, default in pairs(settings) do
+		local value = source[key]
+		local kind = type(default)
+		if type(value) ~= kind then return false end
+		if kind == "table" then
+			if not CopyProfileSettings(value, default, section ~= "saved_profiles" and key) then return false end
+		else
+			if kind == "number" and not ValidProfileNumber(key, value, settings) then return false end
+			if kind == "string" and not ValidProfileString(key, value, default) then return false end
+			if key == "length" and value then return false end
+			settings[key] = value
+		end
+	end
+	if type(settings.growDirection) == "string" then
+		return ADDON.rowsGrows[settings.anchorPoint][settings.growDirection] == settings.rowsGrowDirection
+	end
+	return true
+end
+
+function ADDON:ImportCurrentProfile(text)
+	if InCombatLockdown() then
+		self:Print(L["Can not refresh settings while in combat"])
+		return
+	end
+	local ok, source = pcall(self.DecompressData, self, text)
+	if ok and source == false then return end
+	local profile = self:Defaults().profile
+	if not ok or not CopyProfileSettings(source, profile) or not profile.saved_profiles[profile.current_profile] then
+		self:Print(L["Couldn't unserialize the data"])
 		return
 	end
 
-	for k, v in pairs(db) do
-		self.db.profile[k] = v
+	for key, value in pairs(profile) do
+		self.db.profile[key] = value
 	end
-
 	return true
 end
 
 function ADDON.SkipFrame(frame)
-	return not frame or not frame:GetName() or frame.isNamePlate or (CompactUnitFrame_IsPvpFrame and CompactUnitFrame_IsPvpFrame(frame))
+	return not frame or not frame:GetName() or frame.isNamePlate or not frame.healthBar
+		or not frame.optionTable or (CompactUnitFrame_IsPvpFrame and CompactUnitFrame_IsPvpFrame(frame))
 end
 
 function ADDON.IsMiniFrame(frame)
@@ -804,7 +881,7 @@ function ADDON:ShowResourceOnlyForHealers(groupType)
 end
 
 function ADDON.IsFrameOk(frame)
-	return not ADDON.SkipFrame(frame) and (UnitExists(frame.displayedUnit)) and not (frame.unit and strfind(frame.unit, "pet", 1, true))
+	return not ADDON.SkipFrame(frame) and frame.displayedUnit and UnitExists(frame.displayedUnit) and not ADDON.IsMiniFrame(frame)
 end
 
 local ABBREVIATE_FORMAT = {
@@ -863,7 +940,7 @@ end
 
 function ADDON.GetUnitFrameSize(groupType)
 	local options = DefaultCompactUnitFrameSetupOptions
-	if options.width then
+	if options.width and options.height then
 		return options.width, options.height
 	end
 
@@ -872,7 +949,7 @@ function ADDON.GetUnitFrameSize(groupType)
 end
 
 function ADDON.GetGroupType()
-	return (GetNumRaidMembers() > 0 or GetNumPartyMembers() == 0) and "raid" or "party"
+	return IsInRaid() and "raid" or GetNumSubgroupMembers() > 0 and "party" or "raid"
 end
 
 function ADDON.GetGroupTypeDB()

@@ -76,6 +76,7 @@ function ADDON.ReadyCheckIcon_Finish(frame, groupType)
 end
 
 function ADDON.ReadyCheckIcon_Revert()
+	if ADDON.DeferLayout() then return end
 	for frame in ADDON.IterateCompactFrames() do
 		if frame.unit then
 			local size = 15 * ADDON.NativeComponentScale(ADDON.GetGroupType())
@@ -85,7 +86,7 @@ function ADDON.ReadyCheckIcon_Revert()
 
 			frame.readyCheckIcon:SetVertexColor(1, 1, 1, 1)
 
-			if UnitExists(frame.unit) then
+			if frame.unit and UnitExists(frame.unit) then
 				CompactUnitFrame_UpdateReadyCheck(frame, true)
 			end
 		end

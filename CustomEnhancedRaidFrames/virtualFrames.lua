@@ -28,7 +28,7 @@ local function CreateIcon(frame, subFrameType, index)
 	texture:SetTexture(ICONS[subFrameType])
 
 	local text = icon:CreateFontString(nil, "OVERLAY")
-	text:SetFont("Fonts\\FRIZQT__.TTF", 11, "THICKOUTLINE, MONOCHROME")
+	text:SetFont(STANDARD_TEXT_FONT, 11, "THICKOUTLINE, MONOCHROME")
 	text:SetPoint("CENTER")
 	text:SetText(index)
 
@@ -103,7 +103,7 @@ function ADDON:ShowVirtual(groupType)
 	frame:SetSize(self.GetUnitFrameSize(groupType))
 	frame.title:SetText(L["Test Frame"]..": "..(groupType == "party" and L["Party"] or L["Raid"]))
 
-	local showPowerBar = self.displayPowerBar and (not self:ShowResourceOnlyForHealers(groupType) or self.GetUnitRole("player") == "HEALER")
+	local showPowerBar = self.displayPowerBar and (not self:ShowResourceOnlyForHealers(groupType) or UnitGroupRolesAssigned("player") == "HEALER")
 
 	local r, g, b = 0, 1, 0
 	if self.useClassColors then
@@ -126,7 +126,7 @@ function ADDON:ShowVirtual(groupType)
 	frame.healthBar.background:SetAlpha(db.frames.backgoundAlpha)
 	frame.background:SetAlpha(db.frames.backgoundAlpha)
 
-	local powerColor = PowerBarColor[UnitPowerType("player")]
+	local powerColor = PowerBarColor[UnitPowerType("player")] or PowerBarColor.MANA
 	frame.powerBar:SetShown(showPowerBar)
 	frame.powerBar:SetHeight(db.frames.powerBarHeight)
 	frame.powerBar:SetStatusBarTexture(SharedMedia:Fetch("statusbar", db.frames.powerBarTexture))

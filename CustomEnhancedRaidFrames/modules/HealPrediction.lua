@@ -1,225 +1,202 @@
 local ADDON_NAME, PRIVATE = ...
 local ADDON = PRIVATE.ADDON
 
-local ipairs = ipairs
-local select = select
+local min, max = math.min, math.max
+local GetTime, UnitGetIncomingHeals = GetTime, UnitGetIncomingHeals
+local compactFrames = setmetatable({}, {__mode = "k"})
+local standardFrames = {"PlayerFrame", "PetFrame", "TargetFrame", "FocusFrame", "PartyMemberFrame1", "PartyMemberFrame2", "PartyMemberFrame3", "PartyMemberFrame4"}
+local standardNames = {}
+for _, name in ipairs(standardFrames) do standardNames[name] = true end
+local casts = {}
+local watcher
 
-local GetTime = GetTime
-local UnitGUID = UnitGUID
-local hooksecurefunc = hooksecurefunc
-
-local HealComm = LibStub("LibHealComm-4.0", true)
-
--- GLOBALS: ERF_CompactRaidFrameContainer_GetUnitFrame, ERF_CompactRaidFrameReservation_GetFrame, ADDON.CompactUnitFrame_UpdateHealPrediction, ADDON.DefaultCompactUnitFrameSetup
-
-ADDON.CreatedCompactUnitFrames = {}
-ADDON.CreatedUnitFrames = {
-	"PlayerFrame",
-	"PetFrame",
-	"TargetFrame",
-	"FocusFrame",
-	"PartyMemberFrame1",
-	"PartyMemberFrame2",
-	"PartyMemberFrame3",
-	"PartyMemberFrame4",
-}
-
-local optionsMapMeta = {
-	__index = function(this, key)
-		if key == "maxHealOverflowRatio" then
-			return ADDON.db.profile.healPrediction.healMaxOverflowPercent
-		end
+local function UpdateShadow(shadow, visible, texture, side, offset)
+	if not shadow then return end
+	if visible and texture then
+		shadow:SetPoint("TOPLEFT", texture, "TOP"..side, offset, 0)
+		shadow:SetPoint("BOTTOMLEFT", texture, "BOTTOM"..side, offset, 0)
 	end
-}
-
-function ADDON.CreateHealPredictionBar(frame)
-	if frame.ERFOverlay then
-		return false
-	end
-
-	frame.customOptions = {}
-	setmetatable(frame.customOptions, optionsMapMeta)
-
-	frame.ERFOverlay = true
-
-	ADDON.CreatedCompactUnitFrames[#ADDON.CreatedCompactUnitFrames + 1] = frame
-	return true
+	shadow:SetShown(visible)
 end
 
-function ADDON.CreateAllExistingBars(container)
-	for frameType, pool in pairs(container.frameReservations) do
-		for _, poolType in ipairs({"reservations", "unusedFrames"}) do
-			for guid, frame in pairs(pool[poolType]) do
-				ADDON.DefaultCompactUnitFrameSetup(frame)
+local function UpdateBars(frame, compact)
+	local unit = compact and frame.displayedUnit or frame.unit
+	local healthBar = compact and frame.healthBar or frame.healthbar
+	if not unit or not healthBar then return end
+
+	local db = ADDON.db.profile.healPrediction
+	if db.heal and not next(casts) and db.healMaxOverflowPercent == (compact and 1.05 or 1) then
+		if not compact or (UnitGetTotalHealAbsorbs(unit) or 0) <= 0 then return end
+	end
+
+	local _, maximum = healthBar:GetMinMaxValues()
+	if maximum <= 0 then return end
+	local health = healthBar:GetValue()
+	local incoming = UnitGetIncomingHeals(unit) or 0
+	if incoming <= 0 then return end
+	local mine = UnitGetIncomingHeals(unit, "player") or 0
+
+	if not db.heal then
+		incoming, mine = 0, 0
+	elseif next(casts) then
+		local now = GetTime()
+		for caster, cast in pairs(casts) do
+			if cast.due > now then
+				if caster == "player" then
+					incoming, mine = incoming - mine, 0
+				else
+					incoming = incoming - (UnitGetIncomingHeals(unit, caster) or 0)
+				end
 			end
 		end
 	end
-end
 
-function ADDON.DefaultCompactUnitFrameSetup(frame)
-	ADDON.CreateHealPredictionBar(frame)
-end
-
-do
-	local frameCreationSpecifiers = {
-		raid = { mapping = UnitGUID, setUpFunc = ADDON.DefaultCompactUnitFrameSetup, updateList = "normal"},
-		pet = { setUpFunc = ADDON.DefaultCompactUnitFrameSetup, updateList = "mini" },
-		flagged = { mapping = UnitGUID, setUpFunc = ADDON.DefaultCompactUnitFrameSetup, updateList = "normal"},
-		target = { setUpFunc = ADDON.DefaultCompactUnitFrameSetup, updateList = "mini" },
-	}
-
-	local reservationFrame
-
-	function ERF_CompactRaidFrameReservation_GetFrame(self, key)
-		reservationFrame = self.reservations[key]
-	end
-
-	function ERF_CompactRaidFrameContainer_GetUnitFrame(self, unit, frameType)
-		if reservationFrame then return end
-		reservationFrame = nil
-
-		local info = frameCreationSpecifiers[frameType];
-
-		--Get the mapping for re-using frames
-		local mapping;
-		if ( info.mapping ) then
-			mapping = info.mapping(unit);
-		else
-			mapping = unit;
+	local function Fill(previous, bar, amount, offset)
+		if not bar then return previous end
+		if compact then
+			return CompactUnitFrameUtil_UpdateFillBar(frame, previous, bar, amount, offset)
 		end
+		return bar:UpdateFillPosition(previous, amount, offset)
+	end
 
-		local frame = self.frameReservations[frameType].reservations[mapping]
-		info.setUpFunc(frame)
+	local absorb = compact and frame.myHealAbsorb or frame.healAbsorbBar
+	local debt = absorb and min(health, UnitGetTotalHealAbsorbs(unit) or 0) or 0
+	incoming = max(0, min(incoming, maximum * db.healMaxOverflowPercent - health + debt))
+	mine = min(mine, incoming)
+	local remaining = max(0, debt - incoming)
+	local shield = UnitGetTotalAbsorbs(unit) or 0
+	local space = max(0, maximum - health - max(0, incoming - debt))
+	if frame.overAbsorbGlow then
+		frame.overAbsorbGlow:SetShown(shield > 0 and shield >= space)
+	end
+	shield = min(shield, space)
+
+	local texture = healthBar:GetStatusBarTexture()
+	local blocked = Fill(texture, absorb, remaining, -remaining / maximum)
+	if absorb then
+		local anchor = compact and blocked or nil
+		UpdateShadow(compact and frame.myHealAbsorbLeftShadow or absorb.LeftShadow, remaining > 0 and incoming == 0, anchor, "LEFT", 0)
+		UpdateShadow(compact and frame.myHealAbsorbRightShadow or absorb.RightShadow, remaining > 0 and shield > 0, anchor, "RIGHT", -8)
+	end
+	local cursor = Fill(texture, compact and frame.myHealPrediction or frame.myHealPredictionBar, mine, -debt / maximum)
+	cursor = Fill(cursor, compact and frame.otherHealPrediction or frame.otherHealPredictionBar, incoming - mine, mine > 0 and 0 or -debt / maximum)
+	Fill(remaining > 0 and blocked or cursor, compact and frame.totalAbsorb or frame.totalAbsorbBar, shield)
+end
+
+local function UpdateCompact(frame)
+	if ADDON.SkipFrame(frame) or not frame.optionTable.displayHealPrediction then return end
+	compactFrames[frame] = true
+	UpdateBars(frame, true)
+end
+
+local function UpdateStandard(frame)
+	if standardNames[frame:GetName()] and (frame.myHealPredictionBar or frame.otherHealPredictionBar) then
+		UpdateBars(frame, false)
 	end
 end
 
-local function UnitGetIncomingHeals(unit, healer)
-	local db = ADDON.db.profile.healPrediction
-	if not db.heal then
-		return 0
-	end
-
-	return HealComm:GetHealAmount(UnitGUID(unit), HealComm.ALL_HEALS, GetTime() + db.healThresholdSeconds, healer and UnitGUID(healer))
-end
-
-if _G.UnitGetIncomingHealsInsecure then
-	_G.UnitGetIncomingHealsInsecure = UnitGetIncomingHeals
-else
-	_G.UnitGetIncomingHeals = UnitGetIncomingHeals
-end
-
-function ADDON.CompactUnitFrame_UpdateMaxHealth(frame)
-	ADDON.CompactUnitFrame_UpdateHealPrediction(frame, true)
-end
-
-function ADDON.CompactUnitFrame_UpdateHealPrediction(frame, isMaxHealthUpdate)
-	if not frame.statusText then
-		-- ignore nameplates
-		return
-	end
-
-	if ADDON.CreateHealPredictionBar(frame) or not isMaxHealthUpdate then
-		CompactUnitFrame_UpdateHealPrediction(frame)
-	end
-end
-
-local function HasGUID(guid, ...)
-	for i = 1, select("#", ...) do
-		if select(i, ...) == guid then
-			return true
+local function RefreshVisible()
+	for frame in pairs(compactFrames) do
+		if frame.displayedUnit and frame:IsVisible() and UnitExists(frame.displayedUnit) then
+			CompactUnitFrame_UpdateHealPrediction(frame)
 		end
 	end
-end
-
-function ADDON.HealPredictionUpdateGUIDs(...)
-	for j = 1, #ADDON.CreatedCompactUnitFrames do
-		local frame = ADDON.CreatedCompactUnitFrames[j]
-
-		if frame.displayedUnit and frame:IsVisible() and HasGUID(UnitGUID(frame.displayedUnit), ...) then
-			ADDON.CompactUnitFrame_UpdateHealPrediction(frame)
-		end
-	end
-
-	for _, frameName in ipairs(ADDON.CreatedUnitFrames) do
-		local frame = _G[frameName]
-		if frame and frame.unit and frame:IsVisible() and HasGUID(UnitGUID(frame.unit), ...) then
-			UnitFrameHealPredictionBars_Update(frame)
-		end
-	end
-end
-
-function ADDON.HealPredictionUpdateAll()
-	for _, frame in ipairs(ADDON.CreatedCompactUnitFrames) do
-		if frame.displayedUnit and frame:IsVisible() then
-			ADDON.CompactUnitFrame_UpdateHealPrediction(frame)
-		end
-	end
-
-	for _, frameName in ipairs(ADDON.CreatedUnitFrames) do
-		local frame = _G[frameName]
+	for _, name in ipairs(standardFrames) do
+		local frame = _G[name]
 		if frame and frame.unit and frame:IsVisible() and UnitExists(frame.unit) then
 			UnitFrameHealPredictionBars_Update(frame)
 		end
 	end
 end
 
-local HealCommHandler = {}
-do
-	ADDON.HealCommHandler = HealCommHandler
-
-	function HealCommHandler:HealStarted(event, casterGUID, spellID, healType, endTime, ...)
-		ADDON.HealPredictionUpdateGUIDs(...)
+local function CheckCast(unit, endedID)
+	local cast = casts[unit]
+	if endedID and cast and cast.id and cast.id ~= endedID then return end
+	local db = ADDON.db.profile.healPrediction
+	local due, id
+	if db.heal and UnitExists(unit) then
+		local finish, _, currentID = select(6, UnitCastingInfo(unit))
+		if finish and (not endedID or currentID ~= endedID) and finish / 1000 - db.healThresholdSeconds > GetTime() then
+			due = finish / 1000 - db.healThresholdSeconds
+			id = currentID
+		end
 	end
-
-	function HealCommHandler:HealStopped(event, casterGUID, spellID, healType, interrupted, ...)
-		ADDON.HealPredictionUpdateGUIDs(...)
-	end
-
-	function HealCommHandler:ModifierChanged(event, guid, modifier)
-		ADDON.HealPredictionUpdateGUIDs(guid)
-	end
-
-	function HealCommHandler:GUIDDisappeared(event, guid)
-		ADDON.HealPredictionUpdateGUIDs(guid)
+	if due ~= (cast and cast.due) or id ~= (cast and cast.id) then
+		casts[unit] = due and {due = due, id = id}
+		watcher.refresh = true
+		watcher:Show()
 	end
 end
 
-function ADDON:ToggleHealComm(state)
-	if state and not self.healCommEnabled then
-		self.healCommEnabled = true
-		HealComm.RegisterCallback(HealCommHandler, "HealComm_HealStarted", "HealStarted")
-		HealComm.RegisterCallback(HealCommHandler, "HealComm_HealDelayed", "HealStarted")
-		HealComm.RegisterCallback(HealCommHandler, "HealComm_HealUpdated", "HealStarted")
-		HealComm.RegisterCallback(HealCommHandler, "HealComm_HealStopped", "HealStopped")
-		HealComm.RegisterCallback(HealCommHandler, "HealComm_ModifierChanged", "ModifierChanged")
-		HealComm.RegisterCallback(HealCommHandler, "HealComm_GUIDDisappeared", "GUIDDisappeared")
-	elseif not state and self.healCommEnabled then
-		self.healCommEnabled = nil
-		HealComm.UnregisterCallback(HealCommHandler, "HealComm_HealStarted")
-		HealComm.UnregisterCallback(HealCommHandler, "HealComm_HealStopped")
-		HealComm.UnregisterCallback(HealCommHandler, "HealComm_HealDelayed")
-		HealComm.UnregisterCallback(HealCommHandler, "HealComm_HealUpdated")
-		HealComm.UnregisterCallback(HealCommHandler, "HealComm_ModifierChanged")
-		HealComm.UnregisterCallback(HealCommHandler, "HealComm_GUIDDisappeared")
+local function CheckRoster()
+	table.wipe(casts)
+	CheckCast("player")
+	local raid = IsInRaid()
+	for i = 1, raid and GetNumGroupMembers() or GetNumSubgroupMembers() do
+		local unit = (raid and "raid" or "party")..i
+		if not UnitIsUnit(unit, "player") then CheckCast(unit) end
 	end
+end
+
+local function CastEvent(self, event, unit, _, _, castID)
+	if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+		CheckRoster()
+		self.refresh = true
+		self:Show()
+	elseif unit and (unit == "player" or (unit:match(IsInRaid() and "^raid%d+$" or "^party%d+$") and not UnitIsUnit(unit, "player"))) then
+		if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_DELAYED" then
+			CheckCast(unit)
+		elseif casts[unit] then
+			CheckCast(unit, castID)
+		end
+	end
+end
+
+local function CastUpdate(self)
+	local now = GetTime()
+	if not self.refresh and self.nextDue and self.nextDue > now then return end
+	self.nextDue = nil
+	for unit, cast in pairs(casts) do
+		local due = cast.due
+		if due <= now then
+			casts[unit] = nil
+			self.refresh = true
+		elseif not self.nextDue or due < self.nextDue then
+			self.nextDue = due
+		end
+	end
+	if not next(casts) then self:Hide() end
+	if self.refresh then
+		self.refresh = nil
+		RefreshVisible()
+	end
+end
+
+function ADDON.HealPredictionUpdateAll()
+	if not watcher then return end
+	CheckRoster()
+	watcher.nextDue = nil
+	watcher.refresh = nil
+	RefreshVisible()
 end
 
 function ADDON:InitializeBars()
-	if self.initializedBars then return end
-
-	if CompactRaidFrameContainer_GetUnitFrame then
-		self.CreateAllExistingBars(CompactRaidFrameContainer)
-
-		hooksecurefunc("CompactRaidFrameContainer_GetUnitFrame", ERF_CompactRaidFrameContainer_GetUnitFrame)
-		hooksecurefunc("CompactRaidFrameReservation_GetFrame", ERF_CompactRaidFrameReservation_GetFrame)
+	if watcher then return end
+	watcher = CreateFrame("Frame")
+	watcher:Hide()
+	watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+	watcher:RegisterEvent("GROUP_ROSTER_UPDATE")
+	watcher:RegisterEvent("UNIT_SPELLCAST_START")
+	watcher:RegisterEvent("UNIT_SPELLCAST_DELAYED")
+	watcher:RegisterEvent("UNIT_SPELLCAST_STOP")
+	watcher:RegisterEvent("UNIT_SPELLCAST_FAILED")
+	watcher:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
+	watcher:SetScript("OnEvent", CastEvent)
+	watcher:SetScript("OnUpdate", CastUpdate)
+	hooksecurefunc("CompactUnitFrame_UpdateHealPrediction", UpdateCompact)
+	hooksecurefunc("UnitFrameHealPredictionBars_Update", UpdateStandard)
+	for frame in self.IterateCompactFrames(nil, true) do
+		if not self.SkipFrame(frame) then compactFrames[frame] = true end
 	end
-
-	hooksecurefunc("DefaultCompactUnitFrameSetup", ADDON.DefaultCompactUnitFrameSetup)
-	hooksecurefunc("DefaultCompactMiniFrameSetup", ADDON.DefaultCompactUnitFrameSetup)
-
-	hooksecurefunc("CompactUnitFrame_UpdateMaxHealth", ADDON.CompactUnitFrame_UpdateMaxHealth)
-
-	self:ToggleHealComm(ADDON.db.profile.healPrediction.heal)
-
-	self.initializedBars = true
+	self.HealPredictionUpdateAll()
 end
